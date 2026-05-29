@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador de Monitores - Atividade Prática</title>
+    <style>
+        /* TEMA CLARO - Fundo Branco e Cores Legíveis */
+        body { 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            background-color: #f4f6f8; 
+            color: #333333; 
+            margin: 0; 
+            padding: 20px; 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+        }
+        
+        h1 { color: #222222; font-size: 26px; margin-bottom: 5px; }
+        p { color: #555555; margin-bottom: 20px; text-align: center; max-width: 600px; }
+        
+        /* Painel de Controles */
+        .panel { 
+            background-color: #ffffff; 
+            border-radius: 8px; 
+            padding: 20px; 
+            width: 100%; 
+            max-width: 800px; 
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1); 
+            margin-bottom: 20px; 
+            border: 1px solid #e0e0e0;
+        }
+        
+        .controls, .tests { 
+            display: flex; 
+            gap: 10px; 
+            justify-content: center; 
+            flex-wrap: wrap; 
+            margin-bottom: 15px; 
+        }
+        
+        /* Botões Principais */
+        button { 
+            color: white; 
+            border: none; 
+            padding: 10px 20px; 
+            border-radius: 4px; 
+            cursor: pointer; 
+            font-weight: bold; 
+            font-size: 14px;
+        }
+        button.start { background-color: #2e7d32; } 
+        button.start:hover { background-color: #1b5e20; }
+        button.pause { background-color: #f57c00; } 
+        button.pause:hover { background-color: #e65100; }
+        button.restart { background-color: #c62828; } 
+        button.restart:hover { background-color: #b71c1c; }
+
+        /* Chaves de Ativação dos Testes */
+        .toggle-container { 
+            display: flex; 
+            align-items: center; 
+            background: #ffebee; 
+            padding: 10px 15px; 
+            border-radius: 6px; 
+            border: 1px solid #ffcdd2;
+            color: #b71c1c;
+        }
+        .toggle-container input { margin-right: 10px; transform: scale(1.3); cursor: pointer; }
+
+        /* Tela de Log - SEM ROLAGEM */
+        #log { 
+            background: #ffffff; 
+            padding: 15px; 
+            height: auto; 
+            min-height: 200px;
+            overflow-y: visible; 
+            border: 2px solid #cccccc; 
+            border-radius: 6px; 
+            font-family: 'Courier New', Courier, monospace; 
+            font-size: 15px; 
+            width: 100%; 
+            max-width: 800px; 
+            box-sizing: border-box; 
+            line-height: 1.5;
+        }
+        
+        /* Cores do Log */
+        .thread1 { color: #2e7d32; font-weight: bold; } 
+        .thread2 { color: #1565c0; font-weight: bold; } 
+        .monitor { color: #ef6c00; font-weight: bold; background: #fff3e0; padding: 2px 5px; border-radius: 3px; } 
+        .system { color: #d32f2f; font-weight: bold; background: #ffebee; padding: 2px 5px; border-radius: 3px; } 
+        .info { color: #666666; font-style: italic; }
+    </style>
+</head>
+<body>
+
+    <h1>Atividade: Monitores em JS</h1>
+    <p>O sistema inicia com o monitor funcionando corretamente. <b>Ligue</b> as chaves abaixo para provocar as falhas descritas nos testes da atividade (apenas um teste por vez).</p>
+
+    <div class="panel">
+        <div class="controls">
+            <button class="start" onclick="iniciar()">Iniciar</button>
+            <button class="pause" onclick="pausar()">Pausar</button>
+            <button class="restart" onclick="reiniciar()">Limpar e Reiniciar</button>
+        </div>
+        
+        <div class="tests">
+            <div class="toggle-container">
+                <input type="checkbox" id="chkRemoverMonitor">
+                <label for="chkRemoverMonitor"><b>LIGAR TESTE 1:</b> Remover o Monitor</label>
+            </div>
+            <div class="toggle-container">
+                <input type="checkbox" id="chkRemoverWaitSignal">
+                <label for="chkRemoverWaitSignal"><b>LIGAR TESTE 2:</b> Remover WAIT/SIGNAL</label>
+            </div>
+        </div>
+    </div>
+
+    <div id="log"></div>
+
+    <script>
+        const logEl = document.getElementById('log');
+        const chkRemoverMonitor = document.getElementById('chkRemoverMonitor');
+        const chkRemoverWaitSignal = document.getElementById('chkRemoverWaitSignal');
+
+        // Lógica para garantir que apenas um teste seja ativado por vez
+        chkRemoverMonitor.addEventListener('change', function() {
+            if (this.checked) {
+                chkRemoverWaitSignal.checked = false;
+            }
+        });
+
+        chkRemoverWaitSignal.addEventListener('change', function() {
+            if (this.checked) {
+                chkRemoverMonitor.checked = false;
+            }
+        });
+
+        let isRunning = false;
+        let isPaused = false;
+        let systemId = 0; 
+
+        function logger(msg, className) {
+            logEl.innerHTML += `<div class="${className}">[${new Date().toLocaleTimeString()}] ${msg}</div>`;
+        }
+
+        async function checkState(currentSystemId) {
+            if (currentSystemId !== systemId) throw new Error("Parado pelo usuário");
+            while (isPaused) {
+                await new Promise(r => setTimeout(r, 200));
+                if (currentSystemId !== systemId) throw new Error("Parado pelo usuário");
+            }
+        }
+
+        /* ==========================================
+           1. VARIÁVEL DE CONDIÇÃO (Fila de Espera)
+           ========================================== */
+        class VariavelDeCondicao {
+            constructor() {
+                this.filaEspera = []; 
+            }
+            wait() {
+                return new Promise(resolve => this.filaEspera.push(resolve));
+            }
+            signal() {
+                if (this.filaEspera.length > 0) {
+                    const acordar = this.filaEspera.shift();
+                    acordar();
+                }
+            }
+        }
+
+        /* ==========================================
+           2. O MONITOR (Protege o Recurso)
+           ========================================== */
+        class Monitor {
+            constructor() {
+                this.recursoDisponivel = true;
+                this.condicao = new VariavelDeCondicao();
+            }
+
+            async utilizarRecurso(nome, cssClass, currentSystemId) {
+                await checkState(currentSystemId);
+
+                if (!chkRemoverMonitor.checked) { 
+                    
+                    while (!this.recursoDisponivel) {
+                        if (!chkRemoverWaitSignal.checked) {
+                            logger(`[WAIT] ${nome} encontrou o recurso ocupado e executou WAIT (Dormindo)...`, cssClass);
+                            await this.condicao.wait(); 
+                            await checkState(currentSystemId);
+                        } else {
+                            logger(`[ERRO] ${nome} esta em ESPERA OCUPADA (Falta de WAIT/SIGNAL)!`, 'system');
+                            await new Promise(r => setTimeout(r, 1000)); 
+                            await checkState(currentSystemId);
+                        }
+                    }
+                    this.recursoDisponivel = false; 
+
+                } else {
+                    logger(`[PERIGO] ${nome} ignorou as regras porque o Monitor foi removido!`, 'system');
+                }
+
+                // ==========================================
+                // REGIÃO CRÍTICA 
+                // ==========================================
+                logger(`>>> ${nome} ENTROU e esta usando o recurso compartilhado.`, 'monitor');
+                
+                for(let i = 0; i < 4; i++) {
+                    await checkState(currentSystemId);
+                    await new Promise(r => setTimeout(r, 500));
+                }
+                
+                logger(`<<< ${nome} terminou e SAIU do recurso compartilhado.`, cssClass);
+                // ==========================================
+
+                // LIBERANDO O RECURSO
+                if (!chkRemoverMonitor.checked) {
+                    this.recursoDisponivel = true; 
+                    
+                    if (!chkRemoverWaitSignal.checked) {
+                        logger(`[SIGNAL] ${nome} executou SIGNAL para avisar outras threads.`, cssClass);
+                        this.condicao.signal(); 
+                    }
+                }
+            }
+        }
+
+        let monitorAtual = new Monitor();
+
+        /* ==========================================
+           3. A THREAD 
+           ========================================== */
+        async function Thread(nome, iteracoes, cssClass, tempoRepouso, currentSystemId) {
+            try {
+                for (let i = 0; i < iteracoes; i++) {
+                    await checkState(currentSystemId);
+                    logger(`[INFO] ${nome} esta querendo trabalhar (Tentativa ${i+1} de ${iteracoes})...`, 'info');
+                    
+                    await monitorAtual.utilizarRecurso(nome, cssClass, currentSystemId);
+                    
+                    await checkState(currentSystemId);
+                    await new Promise(r => setTimeout(r, tempoRepouso)); 
+                }
+                logger(`[SUCESSO] ${nome} CONCLUIU todas as suas iteracoes!`, cssClass);
+            } catch (e) {
+                // Cancelada silenciosamente
+            }
+        }
+
+        /* ==========================================
+           4. CONTROLES DOS BOTÕES (Interface)
+           ========================================== */
+        function iniciar() {
+            if (isPaused) {
+                isPaused = false;
+                logger('[INFO] Sistema retomado.', 'info');
+                return;
+            }
+            if (isRunning) return;
+
+            isRunning = true;
+            isPaused = false;
+            logger('[INFO] INICIANDO O SISTEMA... Criando as threads.', 'info');
+
+            Thread("Thread 1", 3, "thread1", 1000, systemId);
+            Thread("Thread 2", 3, "thread2", 500, systemId);
+        }
+
+        function pausar() {
+            if (!isRunning || isPaused) return;
+            isPaused = true;
+            logger('[INFO] SISTEMA PAUSADO. As threads vao congelar em breve.', 'info');
+        }
+
+        function reiniciar() {
+            systemId++; 
+            monitorAtual = new Monitor(); 
+            logEl.innerHTML = ''; 
+            isRunning = false;
+            isPaused = false;
+            logger('[INFO] SISTEMA REINICIADO. Pode clicar em Iniciar novamente.', 'info');
+        }
+
+        logger('[INFO] Bem-vindo! Tudo pronto. Clique no botao Iniciar.', 'info');
+
+    </script>
+</body>
+</html>
